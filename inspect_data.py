@@ -3,7 +3,8 @@ import torch
 
 files = [
     "data/raw/Books.pt",
-    "data/raw/Disney.pt"
+    "data/raw/Disney.pt",
+    "data/raw/reddit.pt"
 ]
 
 for file in files:

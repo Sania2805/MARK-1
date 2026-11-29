@@ -2,110 +2,88 @@
 import torch
 import torch.nn as nn
 
-from src.models.transformer_layers import EncoderLayer
-
 
 class StructuralEncoder(nn.Module):
-    """
-    Structural Transformer Encoder.
-
-    Learns node representations using:
-    1. Structural node features S
-    2. Graph adjacency matrix A
-
-    Input:
-        structural_features: [num_nodes, 3]
-        adjacency: [num_nodes, num_nodes]
-
-    Output:
-        H_S: [num_nodes, hidden_size]
-    """
 
     def __init__(
         self,
-        input_dim=3,
+        input_dim=5,
         hidden_size=64,
         ffn_size=128,
         num_heads=4,
         num_layers=2,
-        dropout_rate=0.1,
-        attention_dropout_rate=0.1
+        dropout=0.1
     ):
         super().__init__()
 
-        self.input_projection = nn.Linear(
-            input_dim,
-            hidden_size
+        # Project the 5 structural features into hidden space
+        self.input_projection = nn.Linear(input_dim, hidden_size)
+
+        # Transformer encoder layer
+        encoder_layer = nn.TransformerEncoderLayer(
+            d_model=hidden_size,
+            nhead=num_heads,
+            dim_feedforward=ffn_size,
+            dropout=dropout,
+            batch_first=True,
+            activation="gelu"
         )
 
-        self.input_dropout = nn.Dropout(dropout_rate)
+        self.transformer_encoder = nn.TransformerEncoder(
+            encoder_layer,
+            num_layers=num_layers
+        )
 
-        self.encoder_layers = nn.ModuleList([
-            EncoderLayer(
-                hidden_size=hidden_size,
-                ffn_size=ffn_size,
-                num_heads=num_heads,
-                dropout_rate=dropout_rate,
-                attention_dropout_rate=attention_dropout_rate
-            )
-            for _ in range(num_layers)
-        ])
-
-        self.output_norm = nn.LayerNorm(hidden_size)
+        self.layer_norm = nn.LayerNorm(hidden_size)
+        self.dropout = nn.Dropout(dropout)
 
     def forward(self, structural_features, adjacency):
 
+        # structural_features: [num_nodes, 5]
+        # adjacency: [num_nodes, num_nodes]
+
         num_nodes = structural_features.size(0)
 
+        # Validate adjacency dimensions
         if adjacency.shape != (num_nodes, num_nodes):
             raise ValueError(
-                "Adjacency matrix dimensions do not match "
-                "the number of nodes."
+                f"Expected adjacency shape ({num_nodes}, {num_nodes}), "
+                f"but received {tuple(adjacency.shape)}"
             )
 
-        # Step 1: Project structural features
+        # Project structural features
         x = self.input_projection(structural_features)
 
-        x = self.input_dropout(x)
-
-        # Step 2: Construct graph attention mask
-        # Allow attention between connected nodes.
-        # Always allow self-attention.
-        attention_mask = adjacency > 0
-
-        attention_mask = attention_mask | torch.eye(
-            num_nodes,
-            dtype=torch.bool,
-            device=adjacency.device
+        # Build graph attention mask:
+        # Connected nodes can attend to each other.
+        # Self-attention is also allowed.
+        adjacency = adjacency.to(
+            device=structural_features.device
         )
 
-        # Block attention to non-neighbors
-        # Shape: [1, 1, N, N]
-        attention_bias = torch.zeros(
-            num_nodes,
-            num_nodes,
-            dtype=x.dtype,
-            device=x.device
-        )
+        allowed_connections = adjacency > 0
+        allowed_connections = allowed_connections.clone()
 
-        attention_bias = attention_bias.masked_fill(
-            ~attention_mask,
-            float("-inf")
-        )
+        allowed_connections.fill_diagonal_(True)
 
-        attention_bias = attention_bias.unsqueeze(0).unsqueeze(0)
+        # True means attention is blocked in PyTorch Transformer
+        attention_mask = ~allowed_connections
 
-        # Step 3: Add batch dimension
+        # Add batch dimension
         x = x.unsqueeze(0)
 
-        # Step 4: Transformer encoding
-        for layer in self.encoder_layers:
-            x = layer(x, attention_bias)
+        # Graph-aware Transformer processing
+        x = self.transformer_encoder(
+            x,
+            mask=attention_mask
+        )
 
-        # Step 5: Normalize
-        x = self.output_norm(x)
+        # Remove batch dimension
+        x = x.squeeze(0)
 
-        # Step 6: Remove batch dimension
-        h_s = x.squeeze(0)
+        # Normalize and apply dropout
+        x = self.layer_norm(x)
+        x = self.dropout(x)
 
-        return h_s
+        # Output: [num_nodes, hidden_size]
+        return x

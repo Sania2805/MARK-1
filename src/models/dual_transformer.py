@@ -13,7 +13,7 @@ class DualTransformer(nn.Module):
     def __init__(
         self,
         input_dim=21,
-        structural_dim=3,
+        structural_dim=5,
         hidden_size=64,
         ffn_size=128,
         num_heads=4,
@@ -46,7 +46,8 @@ class DualTransformer(nn.Module):
             hidden_size=hidden_size,
             ffn_size=ffn_size,
             num_heads=num_heads,
-            num_layers=num_layers
+            num_layers=num_layers,
+            dropout=dropout
         )
 
         # Structural Decoder
@@ -66,8 +67,8 @@ class DualTransformer(nn.Module):
             adjacency
         )
 
+        # Reconstruct adjacency
         a_logits = self.structural_decoder(h_s)
-
         a_hat = torch.sigmoid(a_logits)
 
         return {

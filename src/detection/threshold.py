@@ -49,4 +49,4 @@ def predict_anomalies(scores, threshold):
         Boolean tensor: True = anomaly, False = normal.
     """
 
-    return scores > threshold
+    return scores >= threshold

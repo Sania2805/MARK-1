@@ -47,32 +47,51 @@ def train():
     x, edge_index, y = preprocess_graph(data)
 
     num_nodes = x.size(0)
+    input_dim = x.size(1)
 
+    # Extract five structural features
     structural_features = extract_structural_features(
         edge_index,
         num_nodes
     )
 
+    structural_dim = structural_features.size(1)
+
+    if structural_dim != 5:
+        raise ValueError(
+            f"Expected 5 structural features, "
+            f"but received {structural_dim}"
+        )
+
+    # Generate adjacency matrix
     adjacency = create_adjacency_matrix(
         edge_index,
         num_nodes
     )
 
     # Labels are deliberately NOT passed into the model
-    # or the reconstruction loss.
+    # or reconstruction loss.
 
+    # Move tensors to device
     x = x.to(device)
     structural_features = structural_features.to(device)
     adjacency = adjacency.to(device)
 
     logger.info("Dataset preparation completed")
     logger.info("Nodes: %d", num_nodes)
-    logger.info("Node features: %d", x.size(1))
-    logger.info("Structural features: %d", structural_features.size(1))
+    logger.info("Node features: %d", input_dim)
+    logger.info("Structural features: %d", structural_dim)
+    logger.info("Adjacency shape: %s", tuple(adjacency.shape))
 
     # --------------------------------------------------
     # 3. Initialize model
     # --------------------------------------------------
+
+    # Automatically synchronize model input dimensions
+    # with the actual dataset.
+    model_config["input_dim"] = input_dim
+    model_config["structural_dim"] = structural_dim
+
     model = DualTransformer(**model_config).to(device)
 
     criterion = DualReconstructionLoss(
@@ -151,7 +170,6 @@ def train():
         total_value = total_loss.item()
         attribute_value = losses["attribute_loss"].item()
         structural_value = losses["structural_loss"].item()
-
         positive_weight = losses["positive_weight"].item()
 
         history.append({
@@ -217,12 +235,17 @@ def train():
     # --------------------------------------------------
     history_path = output_config["history_file"]
 
-    os.makedirs(
-        os.path.dirname(history_path),
-        exist_ok=True
-    )
+    history_directory = os.path.dirname(history_path)
 
-    with open(history_path, "w", newline="", encoding="utf-8") as file:
+    if history_directory:
+        os.makedirs(history_directory, exist_ok=True)
+
+    with open(
+        history_path,
+        "w",
+        newline="",
+        encoding="utf-8"
+    ) as file:
 
         writer = csv.DictWriter(
             file,
